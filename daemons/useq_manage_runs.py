@@ -225,7 +225,7 @@ def validate_demultiplexing_stats(stats: Dict[str, Any], pid: str, project_data:
     return True
 
 
-def check_demultiplexing_samplesheet(sample_sheet: Path, pid: str, project_data: Dict[str, Any], run_data: Dict[str, Any], first_tile: str, logger: logging.Logger) -> bool:
+def check_demultiplexing_samplesheet(sample_sheet: Path, pid: str, project_data: Dict[str, Any], run_data: Dict[str, Any], test_tiles: str, logger: logging.Logger) -> bool:
     """
     Test demultiplexing with given samplesheet.
 
@@ -234,7 +234,7 @@ def check_demultiplexing_samplesheet(sample_sheet: Path, pid: str, project_data:
         pid (str): Project ID
         project_data (Dict[str, Any]): Project information
         run_data (Dict[str, Any]): Run information
-        first_tile (str): First tile for testing
+        test_tiles (str): Tiles for testing
         logger (logging.Logger): Logger instance
 
     Returns:
@@ -247,7 +247,7 @@ def check_demultiplexing_samplesheet(sample_sheet: Path, pid: str, project_data:
 
     command = (f'{Config.CONV_BCLCONVERT}/bcl-convert --bcl-input-directory {run_dir} '
               f'--output-directory {demux_out_dir} --sample-sheet {sample_sheet} '
-              f'--bcl-sampleproject-subdirectories true --force --tiles {first_tile}')
+              f'--bcl-sampleproject-subdirectories true --force --tiles {test_tiles}')
 
     if not run_system_command(command, logger):
         logger.error(f'Failed to run demultiplexing check on {sample_sheet.name}')
@@ -259,7 +259,7 @@ def check_demultiplexing_samplesheet(sample_sheet: Path, pid: str, project_data:
     return validate_demultiplexing_stats(stats, pid, project_data, run_data, logger)
 
 
-def demultiplex_project(run_dir: Path, pid: str, project_data: Dict[str, Any], run_data: Dict[str, Any], master_sheet: Dict[str, Any], first_tile: str, logger: logging.Logger) -> bool:
+def demultiplex_project(run_dir: Path, pid: str, project_data: Dict[str, Any], run_data: Dict[str, Any], master_sheet: Dict[str, Any], test_tiles: str, logger: logging.Logger) -> bool:
     """
     Demultiplex samples for a specific project.
 
@@ -269,7 +269,7 @@ def demultiplex_project(run_dir: Path, pid: str, project_data: Dict[str, Any], r
         project_data (Dict[str, Any]): Project information
         run_data (Dict[str, Any]): Run information
         master_sheet (Dict[str, Any]): Master sample sheet data
-        first_tile (str): First tile for testing
+        test_tiles (str): Tiles for testing
         logger (logging.Logger): Logger instance
 
     Returns:
@@ -307,9 +307,9 @@ def demultiplex_project(run_dir: Path, pid: str, project_data: Dict[str, Any], r
     # Test both sample sheets to find the correct one
     correct_samplesheet = None
     try:
-        if check_demultiplexing_samplesheet(sample_sheet, pid, project_data, run_data, first_tile, logger):
+        if check_demultiplexing_samplesheet(sample_sheet, pid, project_data, run_data, test_tiles, logger):
             correct_samplesheet = sample_sheet
-        elif check_demultiplexing_samplesheet(sample_sheet_rev, pid, project_data, run_data, first_tile, logger):
+        elif check_demultiplexing_samplesheet(sample_sheet_rev, pid, project_data, run_data, test_tiles, logger):
             correct_samplesheet = sample_sheet_rev
     except DemultiplexingError:
         logger.error(f'Could not create a correct samplesheet for projectID {pid}, skipping demux.')
@@ -328,7 +328,7 @@ def demultiplex_project(run_dir: Path, pid: str, project_data: Dict[str, Any], r
               f'--output-directory {project_directory} --force --sample-sheet {final_samplesheet}')
 
     if Config.DEVMODE:
-        command += f" --tiles {first_tile} "
+        command += f" --tiles {test_tiles} "
 
     if not run_system_command(command, logger):
         logger.error(f'Failed to run demultiplexing for projectID {pid}.')
@@ -1205,8 +1205,11 @@ def process_run_directory(lims: Lims, run_dir: Path, machine: str, logger: loggi
     try:
         # Parse run information
         run_info = xml.dom.minidom.parse(str(run_dir / 'RunInfo.xml'))
-        first_tile = run_info.getElementsByTagName('Tile')[0].firstChild.nodeValue.split("_")[-1]
-
+        tile_list = run_info.getElementsByTagName('Tile')
+        first_tile = tile_list[0].firstChild.nodeValue.split("_")[-1]
+        middle_tile = tile_list[len(tile_list) // 2].firstChild.nodeValue.split("_")[-1]
+        test_tiles = f"{first_tile}+{middle_tile}"
+        
         flowcell_layout = run_info.getElementsByTagName('FlowcellLayout')[0]
         default_lanes = int(flowcell_layout.getAttribute('LaneCount'))
         default_lanes = set(range(1, default_lanes + 1))
@@ -1258,7 +1261,7 @@ def process_run_directory(lims: Lims, run_dir: Path, machine: str, logger: loggi
                 try:
                     success = demultiplex_project(run_dir, pid, project_data[pid],
                                                 run_data, parse_sample_sheet(sample_sheet),
-                                                first_tile, logger)
+                                                test_tiles, logger)
                     status['projects'][pid]['Demultiplexing'] = success
                     if not success:
                         status['projects'][pid]['BCL-Only'] = True
